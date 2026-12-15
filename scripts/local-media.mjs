@@ -2,9 +2,9 @@ import { execFile } from "node:child_process";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { CacheManager } from "../recovered-gas-v14/media-server/src/cache-manager.js";
-import { JobStore } from "../recovered-gas-v14/media-server/src/job-store.js";
-import { parseRange } from "../recovered-gas-v14/media-server/src/range-response.js";
+import { CacheManager } from "./media/cache-manager.js";
+import { JobStore } from "./media/job-store.js";
+import { parseRange } from "./media/range-response.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 const exec = promisify(execFile);
