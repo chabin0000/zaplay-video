@@ -1,0 +1,11 @@
+{
+  "name": "zaplay-video-gas-relay",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-11",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "MEDIA", "class_name": "MediaRelay" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MediaRelay"] }]
+}

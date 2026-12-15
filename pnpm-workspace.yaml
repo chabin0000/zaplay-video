@@ -1,0 +1,13 @@
+allowBuilds:
+  '@firebase/util': true
+  esbuild: true
+  protobufjs: true
+  re2: true
+  workerd: true
+minimumReleaseAgeExclude:
+  - miniflare@5.20260825.0-alpha
+  - wrangler@4.126.0
+packages:
+  - .
+  - functions
+  - worker

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="영상을 검색하고 나만의 재생목록에 저장하세요. ZAPLAY VIDEO." />
+  <title>ZAPLAY VIDEO</title>
+</head>
+<body>
+<div id="app">
+  <header class="site-header">
+    <a id="home-link" class="brand" href="#" aria-label="ZAPLAY VIDEO 홈"><span class="brand-mark" aria-hidden="true">▶</span><span>ZAPLAY <b>VIDEO</b></span></a>
+    <form id="search-form" class="search-form" novalidate>
+      <label class="visually-hidden" for="search-input">동영상 검색</label>
+      <input id="search-input" name="q" type="search" maxlength="100" autocomplete="off" placeholder="검색" />
+      <button id="search-button" class="search-button" type="submit" aria-label="검색">⌕</button>
+    </form>
+    <div class="header-actions"><button id="open-local-button" class="secondary-button" type="button">＋ 로컬 영상</button><input id="local-file-input" class="visually-hidden" type="file" accept="video/*" /></div>
+    <p id="search-hint" class="form-hint" aria-live="polite"></p>
+  </header>
+  <div class="app-layout">
+    <nav class="site-nav" aria-label="내 보관함">
+      <button id="nav-home" class="nav-item active" type="button"><span aria-hidden="true">⌂</span> 홈</button>
+      <div class="nav-divider"></div><p class="nav-label">내 보관함</p>
+      <button id="nav-saved" class="nav-item" type="button"><span aria-hidden="true">♡</span> 저장한 동영상</button>
+      <button id="nav-later" class="nav-item" type="button"><span aria-hidden="true">◷</span> 나중에 볼 동영상</button>
+      <div class="nav-divider"></div><p class="nav-label">재생목록</p><div id="playlist-nav"></div>
+      <button id="new-playlist-button" class="nav-item" type="button"><span aria-hidden="true">＋</span> 새 재생목록</button>
+      <p class="storage-note">목록은 이 브라우저에 저장됩니다.</p>
+    </nav>
+    <main>
+      <section id="home-view" class="view" aria-labelledby="home-heading">
+        <aside class="notice-panel" aria-labelledby="notice-title">
+          <p id="notice-title" class="notice-title">이용 안내</p>
+          <p>이 사이트는 개인 봉사자가 자신의 컴퓨터와 인터넷 회선을 직접 제공해 운영하고 있습니다. 서버 자원은 한정되어 있으니 과도한 사용은 삼가 주세요.</p>
+          <div id="notice-details" hidden>
+            <p>이상하거나 부적절한 영상은 보지 마세요. 영상 요청 및 시청과 관련된 정보가 서버 운영 과정에서 운영자의 컴퓨터에 기록으로 남을 수 있습니다.</p>
+            <p>영상은 서버에서 직접 준비되기 때문에 영상의 길이와 파일 크기가 클수록 준비 및 로딩 시간이 오래 걸릴 수 있습니다.</p>
+            <p>서버는 개인 장비로 운영되므로 일시적인 중단이나 속도 저하가 발생할 수 있습니다.</p>
+          </div>
+          <button id="notice-toggle" class="notice-toggle" type="button">더보기</button>
+        </aside>
+        <div class="home-heading">
+          <div><h1 id="home-heading">추천 영상</h1><p id="home-description" class="muted"></p></div>
+          <button id="home-refresh" class="secondary-button" type="button">새로고침</button>
+        </div>
+        <p id="home-status" class="muted" role="status"></p>
+        <div id="home-results" class="home-grid"></div>
+        <div id="home-sentinel" class="search-sentinel" hidden>
+          <span id="home-more-status" role="status"></span>
+          <button id="home-more-retry" class="secondary-button" type="button" hidden>다시 시도</button>
+        </div>
+      </section>
+      <section id="search-view" class="view" hidden aria-labelledby="results-heading">
+        <div class="content-heading"><h1 id="results-heading">검색 결과</h1></div>
+        <div id="search-status" class="status-panel" aria-live="polite"><span class="status-icon" aria-hidden="true">⌕</span><p>위 검색창에 제목이나 주제를 입력해 주세요.</p></div>
+        <div id="search-results" class="results-list"></div><div id="search-sentinel" class="search-sentinel" aria-live="polite" hidden></div>
+      </section>
+      <section id="library-view" class="view" hidden aria-labelledby="library-title">
+        <div class="library-heading"><div><p class="eyebrow">내 보관함</p><h1 id="library-title">저장한 동영상</h1><p id="library-count" class="muted"></p></div><button id="play-list-button" class="primary-button" type="button">▶ 전체 재생</button></div>
+        <p class="muted library-help">계정 없이 이 브라우저에 저장됩니다. 다른 기기로 옮기거나 브라우저 데이터를 지우기 전에 목록을 내보내세요.</p>
+        <div class="library-tools">
+          <button id="export-library" class="secondary-button" type="button">목록 내보내기</button><button id="import-library" class="secondary-button" type="button">목록 가져오기</button><input id="import-library-file" class="visually-hidden" type="file" accept="application/json,.json" />
+          <button id="rename-playlist" class="secondary-button" type="button" hidden>이름 변경</button><button id="delete-playlist" class="text-button danger" type="button" hidden>재생목록 삭제</button>
+        </div>
+        <div id="library-items" class="results-list"></div><p id="library-empty" class="empty-message">아직 저장한 동영상이 없습니다. 검색 결과나 영상 아래에서 저장을 눌러 주세요.</p>
+      </section>
+      <section id="player-view" class="view player-view" hidden aria-labelledby="player-title">
+        <div class="watch-layout">
+          <div class="watch-main">
+            <button id="back-button" class="text-button" type="button">← 돌아가기</button>
+            <div class="video-shell"><video id="local-video" controls preload="metadata" playsinline></video><video id="next-video" controls preload="none" playsinline hidden aria-hidden="true"></video></div>
+            <p id="player-error" class="player-error" role="alert" hidden></p>
+            <div id="player-preparation" class="player-preparation" aria-live="polite" hidden><p id="player-preparation-status" class="media-status"></p><progress id="player-preparation-progress" class="media-progress" max="100" value="0"></progress></div>
+            <h1 id="player-title" class="watch-title">동영상</h1>
+            <div class="watch-actions"><p id="player-channel" class="channel-name"></p><div id="remote-actions" class="action-group"><span id="video-like-count" class="like-count" title="유튜브 좋아요 수" aria-live="polite"></span><button id="save-video" class="pill-button" type="button" aria-pressed="false">♡ 저장</button><button id="save-to-playlist" class="pill-button" type="button">＋ 재생목록</button><button id="save-later" class="pill-button" type="button" aria-pressed="false">◷ 나중에 보기</button></div></div>
+            <div class="playback-controls">
+              <button id="repeat-video" class="pill-button" type="button" aria-pressed="false">↻ 반복 꺼짐</button>
+              <label id="autoplay-control" class="toggle-label"><input id="autoplay-next" type="checkbox" /><span>연속재생</span></label>
+              <button id="play-previous" class="pill-button" type="button" disabled>◁ 이전 영상</button><button id="play-next" class="pill-button" type="button" disabled>다음 영상 ▷</button><button id="stop-playback" class="text-button" type="button">재생 멈추기</button>
+            </div>
+            <p id="playback-message" class="muted" aria-live="polite"></p>
+            <div class="player-description-panel"><dl id="file-details" class="file-details"></dl><p id="player-description" class="player-description" hidden></p><div class="player-description-actions"><button id="player-description-toggle" class="notice-toggle" type="button" hidden>더보기</button><button id="player-download" class="media-button player-download" type="button" hidden>↓ 다운로드</button></div></div>
+            <p id="player-note" class="local-privacy"></p>
+          </div>
+          <aside id="watch-sidebar" class="watch-sidebar" aria-label="다음 영상과 관련 영상">
+            <section id="up-next-panel" class="up-next-panel"><div class="sidebar-heading"><h2>다음 영상</h2><span id="next-ready-status" class="next-ready-status" aria-live="polite"></span></div><div id="up-next-item"></div><p id="up-next-empty" class="muted">관련 영상이나 재생목록에서 골라 주세요.</p></section>
+            <section id="queue-panel" hidden><div class="sidebar-heading"><h2 id="queue-title">재생 대기열</h2><span id="queue-count" class="muted"></span></div><div id="queue-items"></div></section>
+            <section><div class="sidebar-heading"><h2>추천 영상</h2><span class="context-chip">관심사 + 새로운 발견</span></div><p id="related-status" class="muted">추천 영상을 찾고 있습니다…</p><div id="related-items"></div><p class="feed-note">현재 영상·시청 시간·저장 목록을 바탕으로 다양한 채널과 주제를 섞습니다. 숨긴 영상은 제외하며 시청 기록은 이 브라우저에만 저장됩니다.</p></section>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog id="save-dialog" class="app-dialog" aria-labelledby="save-dialog-title">
+    <div class="dialog-heading"><h2 id="save-dialog-title">재생목록에 저장</h2><button id="close-save-dialog" class="icon-button" type="button" aria-label="닫기">✕</button></div>
+    <p id="save-dialog-video" class="muted"></p><div id="save-dialog-lists" class="save-list-options"></div>
+    <form id="create-playlist-form" class="create-list-form"><label for="playlist-name">새 재생목록</label><input id="playlist-name" maxlength="80" placeholder="재생목록 이름" required /><button class="primary-button" type="submit">만들기</button></form>
+    <p id="save-dialog-error" class="player-error" role="alert" hidden></p><p class="storage-note">목록은 이 기기의 브라우저에 저장됩니다.</p>
+  </dialog>
+  <dialog id="rename-dialog" class="app-dialog" aria-labelledby="rename-title"><form id="rename-form"><h2 id="rename-title">재생목록 이름 변경</h2><label class="visually-hidden" for="rename-input">재생목록 이름</label><input id="rename-input" maxlength="80" required /><div class="dialog-actions"><button id="cancel-rename" class="secondary-button" type="button">취소</button><button class="primary-button" type="submit">저장</button></div></form></dialog>
+  <p id="app-toast" class="app-toast" role="status" hidden></p>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

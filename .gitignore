@@ -1,0 +1,17 @@
+node_modules/
+functions/node_modules/
+dist/
+.firebase/
+.runtime/
+.gas-build/
+gas/.clasp.json
+gas/BridgeConfig.js
+gas/Index.html
+firebase-debug.log*
+*.local
+.env*
+!.env.example
+
+.firebaserc
+.codex-attachments/
+*.log

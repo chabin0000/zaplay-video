@@ -1,0 +1,17 @@
+{
+  "name": "independent-video-search-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "test": "node --test tests/*.test.js",
+    "build": "vite build",
+    "build:gas": "node scripts/build-gas.mjs",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "firebase-tools": "^15.28.1",
+    "vite": "^7.1.3"
+  }
+}
