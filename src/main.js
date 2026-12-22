@@ -1,5 +1,7 @@
 import "./styles.css";
+import promoImage from "./assets/fastlink-promo.webp?inline";
 import starterVideos from "./assets/home-starter.json";
+import { loadHomePage, loadLiveFeed } from "./api.js";
 import { createSearchController } from "./search-ui.js";
 import { createLocalPlayer } from "./local-player.js";
 import { createMediaPlayer } from "./media-player.js";
@@ -8,12 +10,17 @@ import { requestDownloadTarget, saveDownload } from "./media-download.js";
 import { createNoticeController } from "./notice.js";
 import { createLibraryStore, LIBRARY_KEY } from "./library-store.js";
 import { createLibraryUI } from "./library-ui.js";
-import { createHomeLoader, createRelatedLoader, rankHome } from "./recommendations.js";
+import { createRelatedLoader } from "./recommendations.js";
 import { createRecommendationProfile } from "./recommendation-profile.js";
 import { createPlaybackSession } from "./playback-session.js";
 import { compactCard } from "./video-card.js";
 
 const byId = (id) => document.getElementById(id);
+byId("promo-image").src = promoImage;
+for (const id of ["close-promo", "dismiss-promo"]) {
+  byId(id).addEventListener("click", () => byId("promo-dialog").close());
+}
+byId("open-promo").addEventListener("click", () => byId("promo-dialog").showModal());
 let storage;
 try { storage = window.localStorage; } catch {}
 const library = createLibraryStore({ storage });
@@ -35,8 +42,7 @@ let activeView = "home";
 let returnView = { name: "home" };
 let homeRequest;
 let homeItems = [];
-let homeRotation = 0;
-let homePage = 0;
+let liveItems = [];
 const showView = (name, listId) => {
   if (name !== "home") homeRequest?.abort();
   activeView = name;
@@ -59,11 +65,15 @@ const backFromPlayer = () => {
 };
 const mediaPlayer = createMediaPlayer({
   video: byId("local-video"), warmVideo: byId("next-video"), title: byId("player-title"),
+  pipButton: byId("player-pip"), onPipError: toast,
+  liveEdge: byId("player-live-edge"),
   details: byId("file-details"), error: byId("player-error"), preparation: byId("player-preparation"),
   preparationStatus: byId("player-preparation-status"), preparationProgress: byId("player-preparation-progress"),
   note: byId("player-note"), description: byId("player-description"), descriptionToggle: byId("player-description-toggle"),
   download: byId("player-download"), onOpen: () => showView("player"), onBack: backFromPlayer,
   onEnded: () => { void session.ended(); },
+  onSourceFailure: (state) => { void session.recover(state); },
+  onStarted: (streamUrl) => session.started(streamUrl),
   onWatch: (item, seconds) => profile.watch(item, seconds),
 });
 const downloadUrl = (state) => state.downloadUrl || buildDownloadUrl(state.mediaId);
@@ -71,10 +81,10 @@ const download = async (item, onProgress) => {
   const target = await requestDownloadTarget(item.title);
   if (target === undefined) return;
   const state = await prepareDownload(item.videoId, { onProgress });
-  await saveDownload(downloadUrl(state), item.title, target, { onProgress });
+  return saveDownload(downloadUrl(state), item.title, target, { onProgress });
 };
 const play = (item, options) => session.play(item, {
-  candidates: activeView === "home" ? homeItems : searchController.getItems(), ...options,
+  candidates: [...(activeView === "home" ? homeItems : searchController.getItems()), ...liveItems], ...options,
 });
 const queueVideo = (item) => {
   if (!session.snapshot().current) {
@@ -87,11 +97,67 @@ const queueVideo = (item) => {
 const saveActions = {
   onPlay: play, onSave: (item) => libraryUI.openSave(item), onQueue: queueVideo,
 };
+const liveRail = byId("live-results");
+const liveStatus = byId("live-home-status");
+const livePrevious = byId("live-previous");
+const liveNext = byId("live-next");
+const updateLiveNavigation = () => {
+  const max = liveRail.scrollWidth - liveRail.clientWidth;
+  byId("live-navigation").hidden = max <= 1;
+  livePrevious.disabled = liveRail.scrollLeft <= 1;
+  liveNext.disabled = liveRail.scrollLeft >= max - 1;
+};
+const scrollLive = (direction) => liveRail.scrollBy({
+  left: direction * liveRail.clientWidth * .85,
+  behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+});
+livePrevious.addEventListener("click", () => scrollLive(-1));
+liveNext.addEventListener("click", () => scrollLive(1));
+liveRail.addEventListener("scroll", updateLiveNavigation, { passive: true });
+new ResizeObserver(updateLiveNavigation).observe(liveRail);
+liveRail.addEventListener("wheel", (event) => {
+  if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY) || !event.cancelable) return;
+  const max = liveRail.scrollWidth - liveRail.clientWidth;
+  if (max <= 1 || (event.deltaY > 0 ? liveRail.scrollLeft >= max - 1 : liveRail.scrollLeft <= 1)) return;
+  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? liveRail.clientWidth : 1;
+  event.preventDefault();
+  liveRail.scrollLeft += event.deltaY * scale;
+}, { passive: false });
+
+let liveRequest;
+let liveCheckedAt = 0;
+function refreshLive({ force = false } = {}) {
+  if (liveRequest || (!force && Date.now() - liveCheckedAt < 3 * 60_000)) return;
+  liveRequest = loadLiveFeed().then((items) => {
+    liveCheckedAt = Date.now();
+    liveItems = unseenHomeItems(items).filter((item) => item.liveStatus === "live");
+    liveRail.replaceChildren(...liveItems.map((item) => compactCard(item, { onPlay: play })));
+    liveRail.hidden = liveItems.length === 0;
+    liveStatus.textContent = liveItems.length ? "" : "현재 찾은 실시간 방송이 없습니다.";
+    liveStatus.hidden = liveItems.length > 0;
+    updateLiveNavigation();
+  }).catch(() => {
+    if (!liveItems.length) liveStatus.textContent = "실시간 방송을 불러오지 못했습니다.";
+  }).finally(() => { liveRequest = null; });
+}
+setInterval(() => { if (activeView === "home" && !document.hidden) refreshLive(); }, 60_000);
 const getProfile = () => ({
   ...profile.snapshot(), saved: library.snapshot().playlists.flatMap((list) => list.items),
 });
-const loadHome = createHomeLoader();
-const HOME_CACHE_KEY = "zaplay-video-home-cache-v1";
+const HOME_CACHE_KEY = "zaplay-video-shared-home-v1";
+const HOME_BATCH_SIZE = 18;
+const HOME_BUFFER_SIZE = HOME_BATCH_SIZE * 3;
+const homeStatus = byId("home-status");
+const homeRefresh = byId("home-refresh");
+const homeResults = byId("home-results");
+const homeSentinel = byId("home-sentinel");
+const homeMoreStatus = byId("home-more-status");
+const homeMoreRetry = byId("home-more-retry");
+let homeBuffer = [];
+let homeFeedId = "";
+let nextHomePage = 0;
+let needsHomeBatch = false;
+
 function readHomeCache() {
   try {
     const cached = JSON.parse(storage?.getItem(HOME_CACHE_KEY) || "null");
@@ -99,87 +165,100 @@ function readHomeCache() {
   } catch {}
   return [];
 }
-const homeCards = (items) => items.map((item) => compactCard(item, {
-    onPlay: play,
-    onSave: saveActions.onSave,
-    onRemove: () => {
-      profile.dismiss(item);
-      homeItems = homeItems.filter((entry) => entry.videoId !== item.videoId);
-      renderHome();
-      if (!homeItems.length) byId("home-status").textContent = "새로고침을 눌러 다른 영상을 찾아보세요.";
-      toast("이 영상을 추천에서 숨겼습니다.");
-    },
-    removeLabel: "관심 없음",
-}));
-const renderHome = () => {
-  byId("home-results").replaceChildren(...homeCards(homeItems));
-};
-const homeSentinel = byId("home-sentinel");
-const homeMoreStatus = byId("home-more-status");
-const homeMoreRetry = byId("home-more-retry");
-const HOME_BATCH_SIZE = 18;
-const HOME_BUFFER_SIZE = HOME_BATCH_SIZE * 3;
-let homeBuffer = [];
-let needsHomeBatch = false;
-const homeObserver = new IntersectionObserver((entries) => {
-  if (entries.some((entry) => entry.isIntersecting)) requestHomeBatch();
-}, { rootMargin: "0px 0px 1600px" });
-function observeHomeEnd() {
-  homeObserver.unobserve(homeSentinel);
-  homeSentinel.hidden = !homeItems.length;
-  if (homeItems.length && activeView === "home") homeObserver.observe(homeSentinel);
-}
+
 function saveHomeCache() {
   try {
-    const items = [...homeItems.slice(0, 24), ...homeBuffer, ...homeItems.slice(24, 48)].slice(0, 78);
+    const items = [...homeItems.slice(0, 24), ...homeBuffer, ...homeItems.slice(24, 48)].filter((item) => !item.liveStatus).slice(0, 78);
     storage?.setItem(HOME_CACHE_KEY, JSON.stringify({ time: Date.now(), items }));
   } catch {}
 }
+
+function unseenHomeItems(items, existing = []) {
+  const seen = new Set([...profile.snapshot().dismissed, ...existing.map((item) => item.videoId)]);
+  return items.filter((item) => {
+    if (!item?.videoId || seen.has(item.videoId)) return false;
+    seen.add(item.videoId);
+    return true;
+  });
+}
+
+const homeCards = (items) => items.map((item) => compactCard(item, {
+  onPlay: play,
+  onSave: saveActions.onSave,
+  onRemove: () => {
+    profile.dismiss(item);
+    homeItems = homeItems.filter((entry) => entry.videoId !== item.videoId);
+    renderHome();
+    if (!homeItems.length) requestHomeBatch();
+    toast("이 영상을 추천에서 숨겼습니다.");
+  },
+  removeLabel: "관심 없음",
+}));
+
+function renderHome() {
+  homeResults.replaceChildren(...homeCards(homeItems));
+}
+
+const homeObserver = new IntersectionObserver((entries) => {
+  if (entries.some((entry) => entry.isIntersecting)) requestHomeBatch();
+}, { rootMargin: "0px 0px 1600px" });
+
+function observeHomeEnd() {
+  homeObserver.unobserve(homeSentinel);
+  homeSentinel.hidden = nextHomePage === null && !homeBuffer.length;
+  if (!homeSentinel.hidden && activeView === "home") homeObserver.observe(homeSentinel);
+}
+
 function appendHomeBatch() {
-  const dismissed = new Set(profile.snapshot().dismissed);
-  homeBuffer = homeBuffer.filter((item) => !dismissed.has(item.videoId));
+  homeBuffer = unseenHomeItems(homeBuffer, homeItems);
   const available = homeBuffer.splice(0, HOME_BATCH_SIZE);
   if (!available.length) return false;
   needsHomeBatch = false;
   homeItems.push(...available);
-  byId("home-results").append(...homeCards(available));
+  homeResults.append(...homeCards(available));
   homeMoreStatus.textContent = "";
   homeMoreRetry.hidden = true;
   observeHomeEnd();
   return true;
 }
+
 function requestHomeBatch() {
-  if (activeView !== "home" || !homeItems.length) return;
+  if (activeView !== "home") return;
   homeObserver.unobserve(homeSentinel);
-  needsHomeBatch = true;
   homeMoreRetry.hidden = true;
+  needsHomeBatch = true;
   if (!appendHomeBatch()) homeMoreStatus.textContent = "추천 영상을 더 불러오는 중…";
   void fillHomeBuffer();
 }
+
 async function fillHomeBuffer() {
   if (activeView !== "home" || homeRequest || homeBuffer.length >= HOME_BUFFER_SIZE) return;
   const request = new AbortController();
   homeRequest = request;
   let emptyPages = 0;
   try {
-    while (homeBuffer.length < HOME_BUFFER_SIZE && emptyPages < 5) {
-      const { items, failed } = await loadHome(getProfile(), request.signal, {
-        rotation: homeRotation, page: homePage + 1, limit: HOME_BATCH_SIZE * 2,
-        exclude: [...homeItems, ...homeBuffer].map((item) => item.videoId),
-      });
+    while (nextHomePage !== null && homeBuffer.length < HOME_BUFFER_SIZE && emptyPages < 5) {
+      const page = await loadHomePage(nextHomePage, homeFeedId, request.signal);
       request.signal.throwIfAborted();
-      if (!items.length && failed) throw new Error("Search unavailable");
-      homePage++;
-      const dismissed = new Set(profile.snapshot().dismissed);
-      const available = items.filter((item) => !dismissed.has(item.videoId));
+      if (page.expired) {
+        nextHomePage = 0;
+        homeFeedId = "";
+        continue;
+      }
+      homeFeedId = page.feedId;
+      nextHomePage = page.nextPage;
+      const available = unseenHomeItems(page.items, [...homeItems, ...homeBuffer]);
       emptyPages = available.length ? 0 : emptyPages + 1;
       homeBuffer.push(...available);
       if (needsHomeBatch) appendHomeBatch();
-      if (available.length) saveHomeCache();
+      if (available.length) {
+        homeStatus.textContent = "";
+        saveHomeCache();
+      }
     }
     if (needsHomeBatch) {
       homeMoreStatus.textContent = "새 추천 영상을 찾지 못했습니다.";
-      homeMoreRetry.hidden = false;
+      homeMoreRetry.hidden = nextHomePage === null;
     }
   } catch {
     if (!request.signal.aborted && needsHomeBatch) {
@@ -190,7 +269,9 @@ async function fillHomeBuffer() {
     if (homeRequest === request) homeRequest = null;
   }
 }
+
 homeMoreRetry.addEventListener("click", requestHomeBatch);
+
 async function showHome({ refresh = false } = {}) {
   const returning = activeView !== "home";
   if (returning) {
@@ -198,68 +279,52 @@ async function showHome({ refresh = false } = {}) {
     mediaPlayer.release();
   }
   showView("home");
+  refreshLive({ force: refresh });
   homeRequest?.abort();
+  homeRequest = null;
   homeObserver.unobserve(homeSentinel);
   needsHomeBatch = false;
   homeMoreStatus.textContent = "";
   homeMoreRetry.hidden = true;
-  const request = new AbortController();
-  homeRequest = request;
-  if (refresh) homeRotation++;
-  const status = byId("home-status");
-  const refreshButton = byId("home-refresh");
-  const snapshot = getProfile();
-  const hasActivity = snapshot.history.length || snapshot.searches.length || snapshot.saved.length || snapshot.dismissed.length;
+  homeStatus.textContent = "";
   if (!homeItems.length) {
-    const candidates = [...readHomeCache(), ...starterVideos];
-    homeItems = rankHome(candidates, snapshot);
-    const used = new Set([...snapshot.dismissed, ...homeItems.map((item) => item.videoId)]);
-    homeBuffer = candidates.filter((item) => {
-      if (!item?.videoId || used.has(item.videoId)) return false;
-      used.add(item.videoId);
-      return true;
-    }).slice(0, HOME_BUFFER_SIZE);
+    const items = unseenHomeItems([...readHomeCache(), ...starterVideos]);
+    homeItems = items.slice(0, 24);
+    homeBuffer = items.slice(24);
     renderHome();
   }
-  byId("home-description").textContent ||= "다양한 주제의 추천 영상";
-  if (!refresh && homeItems.length) {
-    if (returning && hasActivity) homeBuffer = [];
-    refreshButton.disabled = false;
-    status.textContent = "";
-    homeRequest = null;
+  if (returning && homeFeedId && !refresh) {
+    homeRefresh.disabled = false;
     observeHomeEnd();
     void fillHomeBuffer();
     return;
   }
-  refreshButton.disabled = true;
-  status.textContent = homeItems.length ? "" : "추천 영상을 불러오는 중…";
+
+  const request = new AbortController();
+  homeRequest = request;
+  homeRefresh.disabled = true;
+  if (!homeItems.length) homeStatus.textContent = "추천 영상을 불러오는 중…";
   try {
-    const { items, personalized, failed } = await loadHome(snapshot, request.signal, {
-      rotation: homeRotation, candidates: searchController.getItems().slice(0, 30),
-    });
-    if (request.signal.aborted) return;
-    const dismissed = new Set(profile.snapshot().dismissed);
-    const available = items.filter((item) => !dismissed.has(item.videoId));
+    const page = await loadHomePage(0, "", request.signal);
+    request.signal.throwIfAborted();
+    const available = unseenHomeItems(page.items);
+    homeFeedId = page.feedId;
+    nextHomePage = page.nextPage;
     if (available.length) {
-      homeItems = available;
-      homeBuffer = [];
-      homePage = 0;
+      homeItems = available.slice(0, 24);
+      homeBuffer = available.slice(24);
       saveHomeCache();
       renderHome();
     }
-    byId("home-description").textContent = personalized
-      ? "시청 기록, 최근 검색, 저장한 영상에서 고른 추천입니다."
-      : "다양한 주제의 영상입니다. 시청하거나 저장하면 추천이 달라집니다.";
-    status.textContent = homeItems.length ? "" : failed ? "추천 영상을 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요."
-      : "표시할 추천 영상이 없습니다. 검색에서 보고 싶은 영상을 찾아보세요.";
+    homeStatus.textContent = "";
   } catch {
-    if (!request.signal.aborted && !homeItems.length) status.textContent = "추천 영상을 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요.";
+    if (!request.signal.aborted) homeStatus.textContent = "공통 추천을 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요.";
   } finally {
     if (homeRequest === request) {
       homeRequest = null;
-      refreshButton.disabled = false;
+      homeRefresh.disabled = false;
       observeHomeEnd();
-      void fillHomeBuffer();
+      if (!homeStatus.textContent) void fillHomeBuffer();
     }
   }
 }
@@ -275,6 +340,7 @@ const renderSaved = () => {
 };
 const renderPlayback = (state) => {
   const { current, next, prefetch } = state;
+  const live = current?.liveStatus === "live";
   byId("remote-actions").hidden = !current;
   byId("autoplay-control").hidden = !current;
   byId("watch-sidebar").hidden = !current;
@@ -287,11 +353,12 @@ const renderPlayback = (state) => {
     ? "👍 좋아요 " + new Intl.NumberFormat("ko").format(current.likeCount) + "개"
     : state.detailsLoading ? "좋아요 수 확인 중…" : "좋아요 수 확인 불가";
   byId("autoplay-next").checked = state.autoplay;
-  byId("autoplay-next").disabled = state.repeat;
+  byId("autoplay-next").disabled = state.repeat && !live;
+  byId("repeat-video").hidden = live;
   byId("repeat-video").setAttribute("aria-pressed", String(state.repeat));
   byId("repeat-video").textContent = state.repeat ? "↻ 반복 켜짐" : "↻ 반복 꺼짐";
   byId("play-next").disabled = !next;
-  byId("playback-message").textContent = state.message || (state.repeat
+  byId("playback-message").textContent = state.message || (state.repeat && !live
     ? "이 영상을 반복합니다. 다음 영상으로 자동 전환하지 않습니다."
     : state.autoplay ? state.playlistName ? "재생목록 끝까지 이어서 재생합니다."
       : !next && !state.relatedLoading ? "새로운 추천 영상이 없으면 같은 영상을 반복하지 않고 멈춥니다."
@@ -306,7 +373,7 @@ const renderPlayback = (state) => {
   }
   const status = byId("next-ready-status");
   status.dataset.kind = prefetch?.status || "";
-  status.textContent = !next ? "" : state.repeat ? "반복 중" : !state.autoplay ? "연속재생 꺼짐"
+  status.textContent = !next ? "" : state.repeat && !live ? "반복 중" : !state.autoplay ? "연속재생 꺼짐"
     : prefetch?.status === "ready" ? "재생 준비 완료"
     : prefetch?.status === "error" ? "선택하면 다시 준비"
     : prefetch?.status === "waiting" ? "준비 대기"
@@ -336,8 +403,8 @@ const renderPlayback = (state) => {
 };
 session = createPlaybackSession({
   player: mediaPlayer,
-  prepare: (id, options) => options?.promoteOnly ? prepareMedia(id) : prepareAndWait(id, options),
-  getUrl: buildPlaybackUrl, getDownloadUrl: downloadUrl,
+  prepare: (id, options) => options?.promoteOnly ? prepareMedia(id, options) : prepareAndWait(id, options),
+  getUrl: buildPlaybackUrl,
   initialAutoplay,
   loadRelated: createRelatedLoader({ getProfile }),
   loadDetails: loadVideoDetails, onChange: renderPlayback,
@@ -350,6 +417,7 @@ libraryUI = createLibraryUI({
 searchController = createSearchController({
   form: byId("search-form"), input: byId("search-input"), button: byId("search-button"),
   hint: byId("search-hint"), status: byId("search-status"), results: byId("search-results"), sentinel: byId("search-sentinel"),
+  liveFilter: byId("search-live-only"),
   onPlay: play, onDownload: download, onSave: saveActions.onSave, onQueue: queueVideo,
   onSearch: (query) => { profile.search(query); showSearch(); },
 });
@@ -372,12 +440,11 @@ byId("player-download").addEventListener("click", async (event) => {
   if (!item || button.disabled) return;
   button.disabled = true;
   try {
-    const target = await requestDownloadTarget(item.title);
-    if (target === undefined) return;
-    const onProgress = (state) => { button.textContent = "↓ 다운로드 중 " + Math.floor(state.overallProgress) + "%"; };
-    const state = await prepareDownload(item.videoId, { onProgress });
-    await saveDownload(downloadUrl(state), item.title, target, { onProgress });
-    toast("영상 파일을 저장했습니다.");
+    const onProgress = ({ stage, overallProgress = 0 }) => {
+      const label = stage === "saving" || stage === "saved" ? "다운로드 중" : "파일 준비 중";
+      button.textContent = `↓ ${label} ${Math.floor(overallProgress)}%`;
+    };
+    if (await download(item, onProgress)) toast("영상 파일을 저장했습니다.");
   } catch (error) { toast(error.message); }
   finally { button.disabled = false; button.textContent = "↓ 다운로드"; }
 });

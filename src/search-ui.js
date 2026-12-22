@@ -27,6 +27,12 @@ export function formatDuration(seconds) {
     : `${minutes}:${tail}`;
 }
 
+export function appendThumbnailBadge(thumbnail, item) {
+  const live = item.liveStatus === "live";
+  const label = live ? "실시간" : item.liveStatus === "upcoming" ? "방송 예정" : formatDuration(item.durationSeconds);
+  if (label) thumbnail.append(makeTextElement("span", live ? "duration-badge live-badge" : "duration-badge", label));
+}
+
 export function createResultItem(item, { onPlay, onSave, onQueue, onDownload } = {}) {
   const article = document.createElement("article");
   article.className = "result-card";
@@ -50,16 +56,15 @@ export function createResultItem(item, { onPlay, onSave, onQueue, onDownload } =
     image.addEventListener("error", () => image.remove(), { once: true });
     thumbnailFrame.append(image);
   }
-  const duration = formatDuration(item.durationSeconds);
-  if (duration) thumbnailFrame.append(makeTextElement("span", "duration-badge", duration));
+  appendThumbnailBadge(thumbnailFrame, item);
 
   const content = document.createElement("div");
   content.className = "result-content";
   content.append(
     makeTextElement("h2", "result-title", item.title || "Untitled video"),
     makeTextElement("p", "result-channel", item.channelTitle || "Unknown channel"),
-    makeTextElement("time", "result-date", formatPublishedDate(item.publishedAt)),
   );
+  if (item.publishedAt) content.append(makeTextElement("time", "result-date", formatPublishedDate(item.publishedAt)));
 
   const link = document.createElement("a");
   link.className = "youtube-link";
@@ -68,7 +73,8 @@ export function createResultItem(item, { onPlay, onSave, onQueue, onDownload } =
   link.rel = "noopener noreferrer";
   link.textContent = "OPEN ON YOUTUBE ↗";
   const actions = makeTextElement("div", "result-actions", "");
-  for (const [label, callback] of [["▶ 재생", onPlay], ["♡ 저장", onSave], ["다음에 재생", onQueue], ["↓ DOWNLOAD", onDownload]]) {
+  for (const [label, callback] of [["▶ 재생", onPlay], ["♡ 저장", onSave], ["다음에 재생", onQueue],
+    ["↓ DOWNLOAD", item.liveStatus ? null : onDownload]]) {
     if (!callback) continue;
     const action = makeTextElement("button", "media-button", label);
     action.type = "button";
@@ -96,9 +102,10 @@ export function createResultItem(item, { onPlay, onSave, onQueue, onDownload } =
   return article;
 }
 
-export function createSearchController({ form, input, button, hint, status, results, sentinel, onPlay, onSave, onQueue, onDownload, onSearch }) {
+export function createSearchController({ form, input, button, hint, status, results, sentinel, liveFilter, onPlay, onSave, onQueue, onDownload, onSearch }) {
   let activeController = null;
   let activeQuery = "";
+  let liveOnly = false;
   let nextPageToken = null;
   let isLoading = false;
   const seenVideoIds = new Set();
@@ -124,7 +131,7 @@ export function createSearchController({ form, input, button, hint, status, resu
     if (append) results.append(...cards);
     else results.replaceChildren(...cards);
     status.hidden = results.children.length > 0;
-    if (results.children.length === 0) setStatus("No results found", "empty");
+    if (results.children.length === 0) setStatus(liveOnly ? "진행 중인 실시간 방송을 찾지 못했습니다." : "검색 결과가 없습니다.", "empty");
   };
 
   const updateSentinel = (message = "") => {
@@ -140,7 +147,7 @@ export function createSearchController({ form, input, button, hint, status, resu
     updateSentinel("Loading more videos...");
 
     try {
-      const page = await searchVideos(activeQuery, controller.signal, pageToken);
+      const page = await searchVideos(activeQuery, controller.signal, pageToken, { liveOnly });
       if (controller !== activeController) return;
       nextPageToken = page.nextPageToken;
       renderResults(page.items, true);
@@ -163,10 +170,7 @@ export function createSearchController({ form, input, button, hint, status, resu
   );
   observer.observe(sentinel);
 
-  const submit = async (event) => {
-    event.preventDefault();
-    const query = input.value.trim();
-
+  const runSearch = async (query) => {
     if (!query) {
       hint.textContent = "Enter a search term.";
       input.setAttribute("aria-invalid", "true");
@@ -181,6 +185,7 @@ export function createSearchController({ form, input, button, hint, status, resu
     activeController = new AbortController();
     const currentController = activeController;
     activeQuery = query;
+    if (liveFilter) liveFilter.hidden = false;
     nextPageToken = null;
     isLoading = true;
     seenVideoIds.clear();
@@ -192,7 +197,7 @@ export function createSearchController({ form, input, button, hint, status, resu
     setStatus("Searching videos...", "loading");
 
     try {
-      const page = await searchVideos(query, currentController.signal);
+      const page = await searchVideos(query, currentController.signal, "", { liveOnly });
       if (currentController !== activeController) return;
       nextPageToken = page.nextPageToken;
       renderResults(page.items);
@@ -210,6 +215,16 @@ export function createSearchController({ form, input, button, hint, status, resu
     }
   };
 
+  const submit = (event) => {
+    event.preventDefault();
+    return runSearch(input.value.trim());
+  };
+  const toggleLive = () => {
+    liveOnly = !liveOnly;
+    liveFilter.setAttribute("aria-pressed", String(liveOnly));
+    void runSearch(activeQuery);
+  };
+  liveFilter?.addEventListener("click", toggleLive);
   form.addEventListener("submit", submit);
   input.addEventListener("input", () => {
     if (input.value.trim()) {
@@ -224,6 +239,7 @@ export function createSearchController({ form, input, button, hint, status, resu
     destroy: () => {
       activeController?.abort();
       observer.disconnect();
+      liveFilter?.removeEventListener("click", toggleLive);
       form.removeEventListener("submit", submit);
     },
   };

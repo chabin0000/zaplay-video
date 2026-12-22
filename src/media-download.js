@@ -9,6 +9,10 @@ export function sanitizeDownloadFilename(value) {
 }
 
 export function filenameFromDisposition(header) {
+  const encoded = /(?:^|;)\s*filename\*=UTF-8''([^;]+)/i.exec(header || "");
+  if (encoded) {
+    try { return sanitizeDownloadFilename(decodeURIComponent(encoded[1].trim())); } catch {}
+  }
   const match = /filename="?([^";]+)"?/i.exec(header || "");
   return match ? sanitizeDownloadFilename(match[1]) : null;
 }

@@ -8,25 +8,62 @@ export class SearchApiError extends Error {
 
 const SEARCH_API_URL = import.meta.env?.VITE_SEARCH_API_URL || "/api/search";
 
-/** 독립 Cloudflare Worker에 공개 YouTube metadata 검색 요청을 보낸다. */
-export async function searchVideos(query, signal, pageToken = "") {
+function runAppsScript(method, args, signal) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const aborted = () => reject(signal.reason);
+    signal?.addEventListener("abort", aborted, { once: true });
+    const finish = (callback) => (value) => {
+      signal?.removeEventListener("abort", aborted);
+      callback(value);
+    };
+    google.script.run.withSuccessHandler(finish(resolve)).withFailureHandler(finish(reject))[method](...args);
+  });
+}
+
+export async function loadHomePage(page, feedId, signal) {
+  let data;
   if (globalThis.google?.script?.run) {
-    const data = await new Promise((resolve, reject) => {
-      signal?.throwIfAborted();
-      const aborted = () => reject(signal.reason);
-      signal?.addEventListener("abort", aborted, { once: true });
-      const finish = (callback) => (value) => {
-        signal?.removeEventListener("abort", aborted);
-        callback(value);
-      };
-      google.script.run.withSuccessHandler(finish(resolve)).withFailureHandler(finish(reject)).searchVideos(query, pageToken);
-    });
+    data = await runAppsScript("homeRecommendations", [page, feedId], signal);
+  } else {
+    const params = new URLSearchParams({ page });
+    if (feedId) params.set("feed", feedId);
+    const response = await fetch(`/api/home?${params}`, { signal });
+    if (!response.ok) throw new Error("Recommendation request failed.");
+    data = await response.json();
+  }
+  if (data?.expired === true) return data;
+  if (!Array.isArray(data?.items) || !/^\d{13}$/.test(data.feedId) ||
+      (feedId && data.feedId !== feedId) || (data.nextPage !== null && data.nextPage !== page + 1)) {
+    throw new Error("Invalid recommendation page.");
+  }
+  return data;
+}
+
+export async function loadLiveFeed() {
+  let data;
+  if (globalThis.google?.script?.run) {
+    data = await runAppsScript("liveRecommendations", []);
+  } else {
+    const response = await fetch("/api/home?live=1");
+    if (!response.ok) throw new Error("Live feed unavailable.");
+    data = await response.json();
+  }
+  if (!Array.isArray(data?.items)) throw new Error("Invalid live feed.");
+  return data.items;
+}
+
+/** 독립 Cloudflare Worker에 공개 YouTube metadata 검색 요청을 보낸다. */
+export async function searchVideos(query, signal, pageToken = "", { liveOnly = false } = {}) {
+  if (globalThis.google?.script?.run) {
+    const data = await runAppsScript("searchVideos", [query, pageToken, liveOnly], signal);
     if (!Array.isArray(data?.items)) throw new SearchApiError("SEARCH_UNAVAILABLE", "검색 서버에 연결하지 못했습니다.");
     return data;
   }
   let response;
   const params = new URLSearchParams({ q: query });
   if (pageToken) params.set("pageToken", pageToken);
+  if (liveOnly) params.set("live", "1");
 
   try {
     response = await fetch(`${SEARCH_API_URL}?${params.toString()}`, {

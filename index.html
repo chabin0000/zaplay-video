@@ -8,6 +8,13 @@
 </head>
 <body>
 <div id="app">
+  <dialog id="promo-dialog" class="app-dialog promo-dialog" aria-labelledby="promo-title" aria-describedby="promo-description">
+    <div class="dialog-heading"><span class="promo-label">추천 사이트</span><button id="close-promo" class="icon-button" type="button" aria-label="홍보 닫기" autofocus>✕</button></div>
+    <h2 id="promo-title">크롬북 다 뚫는 주소</h2>
+    <p id="promo-description" class="muted">자주 찾는 사이트를 한곳에서 만나보세요.</p>
+    <a class="promo-preview" href="https://script.google.com/macros/s/AKfycbwioTK1MfqVh64L0vmwY2RuG9oFGRpHDgb64tMUH6H2evE8BkktxB5U5GPiL9leIuvz/exec" target="_blank" rel="noopener noreferrer" aria-label="빠른링크 새 탭에서 열기"><img id="promo-image" alt="합법 빠른링크 네온 홍보 배너" width="2172" height="724" /></a>
+    <div class="dialog-actions"><button id="dismiss-promo" class="secondary-button" type="button">닫고 계속하기</button><a class="primary-button" href="https://script.google.com/macros/s/AKfycbwioTK1MfqVh64L0vmwY2RuG9oFGRpHDgb64tMUH6H2evE8BkktxB5U5GPiL9leIuvz/exec" target="_blank" rel="noopener noreferrer">빠른링크 바로가기 ↗</a></div>
+  </dialog>
   <header class="site-header">
     <a id="home-link" class="brand" href="#" aria-label="ZAPLAY VIDEO 홈"><span class="brand-mark" aria-hidden="true">▶</span><span>ZAPLAY <b>VIDEO</b></span></a>
     <form id="search-form" class="search-form" novalidate>
@@ -36,12 +43,25 @@
           <div id="notice-details" hidden>
             <p>이상하거나 부적절한 영상은 보지 마세요. 영상 요청 및 시청과 관련된 정보가 서버 운영 과정에서 운영자의 컴퓨터에 기록으로 남을 수 있습니다.</p>
             <p>영상은 서버에서 직접 준비되기 때문에 영상의 길이와 파일 크기가 클수록 준비 및 로딩 시간이 오래 걸릴 수 있습니다.</p>
+            <p>서비스 장애, 오류 신고, 기능 추가 요청 및 기타 문의: <a href="mailto:rmarikaniri@gmail.com">rmarikaniri@gmail.com</a></p>
             <p>서버는 개인 장비로 운영되므로 일시적인 중단이나 속도 저하가 발생할 수 있습니다.</p>
           </div>
           <button id="notice-toggle" class="notice-toggle" type="button">더보기</button>
+          <button id="open-promo" class="notice-toggle" type="button">빠른링크 안내</button>
         </aside>
+        <section class="live-shelf" aria-labelledby="live-heading">
+          <div class="home-heading">
+            <h1 id="live-heading">지금 실시간 방송</h1>
+            <div class="action-group" id="live-navigation" hidden>
+              <button id="live-previous" class="secondary-button" type="button" aria-label="실시간 방송 목록 왼쪽으로" aria-controls="live-results" disabled>‹</button>
+              <button id="live-next" class="secondary-button" type="button" aria-label="실시간 방송 목록 오른쪽으로" aria-controls="live-results" disabled>›</button>
+            </div>
+          </div>
+          <p id="live-home-status" class="muted" role="status">실시간 방송을 불러오는 중…</p>
+          <div id="live-results" class="home-grid live-grid" tabindex="0" role="region" aria-label="실시간 방송 목록" hidden></div>
+        </section>
         <div class="home-heading">
-          <div><h1 id="home-heading">추천 영상</h1><p id="home-description" class="muted"></p></div>
+          <div><h1 id="home-heading">공통 추천 영상</h1></div>
           <button id="home-refresh" class="secondary-button" type="button">새로고침</button>
         </div>
         <p id="home-status" class="muted" role="status"></p>
@@ -52,7 +72,7 @@
         </div>
       </section>
       <section id="search-view" class="view" hidden aria-labelledby="results-heading">
-        <div class="content-heading"><h1 id="results-heading">검색 결과</h1></div>
+        <div class="content-heading"><h1 id="results-heading">검색 결과</h1><button id="search-live-only" class="pill-button" type="button" aria-pressed="false" hidden>실시간만 보기</button></div>
         <div id="search-status" class="status-panel" aria-live="polite"><span class="status-icon" aria-hidden="true">⌕</span><p>위 검색창에 제목이나 주제를 입력해 주세요.</p></div>
         <div id="search-results" class="results-list"></div><div id="search-sentinel" class="search-sentinel" aria-live="polite" hidden></div>
       </section>
@@ -68,7 +88,14 @@
       <section id="player-view" class="view player-view" hidden aria-labelledby="player-title">
         <div class="watch-layout">
           <div class="watch-main">
-            <button id="back-button" class="text-button" type="button">← 돌아가기</button>
+            <div class="player-toolbar">
+              <button id="back-button" class="text-button" type="button">← 돌아가기</button>
+              <div class="action-group">
+                <button id="player-live-edge" class="pill-button player-live-edge" type="button" title="가장 최근 방송 위치로 이동" hidden>● 실시간</button>
+                <button id="player-pip" class="pill-button player-pip" type="button" aria-pressed="false" disabled>작은 창 (PiP)</button>
+                <button id="player-download" class="pill-button player-download" type="button" hidden>↓ 다운로드</button>
+              </div>
+            </div>
             <div class="video-shell"><video id="local-video" controls preload="metadata" playsinline></video><video id="next-video" controls preload="none" playsinline hidden aria-hidden="true"></video></div>
             <p id="player-error" class="player-error" role="alert" hidden></p>
             <div id="player-preparation" class="player-preparation" aria-live="polite" hidden><p id="player-preparation-status" class="media-status"></p><progress id="player-preparation-progress" class="media-progress" max="100" value="0"></progress></div>
@@ -80,7 +107,7 @@
               <button id="play-previous" class="pill-button" type="button" disabled>◁ 이전 영상</button><button id="play-next" class="pill-button" type="button" disabled>다음 영상 ▷</button><button id="stop-playback" class="text-button" type="button">재생 멈추기</button>
             </div>
             <p id="playback-message" class="muted" aria-live="polite"></p>
-            <div class="player-description-panel"><dl id="file-details" class="file-details"></dl><p id="player-description" class="player-description" hidden></p><div class="player-description-actions"><button id="player-description-toggle" class="notice-toggle" type="button" hidden>더보기</button><button id="player-download" class="media-button player-download" type="button" hidden>↓ 다운로드</button></div></div>
+            <div class="player-description-panel"><dl id="file-details" class="file-details"></dl><p id="player-description" class="player-description" hidden></p><div class="player-description-actions"><button id="player-description-toggle" class="notice-toggle" type="button" hidden>더보기</button></div></div>
             <p id="player-note" class="local-privacy"></p>
           </div>
           <aside id="watch-sidebar" class="watch-sidebar" aria-label="다음 영상과 관련 영상">

@@ -54,10 +54,19 @@ h1 { font-size: 24px; margin: 0; line-height: 1.4; }
 .home-grid .compact-title { font-size: 16px; line-height: 1.45; }
 .home-grid .compact-actions { margin-top: 8px; }
 .home-grid .compact-channel, .home-grid .compact-reason { line-height: 1.4; }
+.live-shelf { min-width: 0; margin-bottom: 30px; }
+.live-shelf .home-heading { align-items: center; margin-bottom: 12px; }
+.live-shelf .home-heading h1 { margin: 0; }
+#live-navigation button { min-width: 36px; padding: 4px 10px; font-size: 20px; line-height: 1.3; }
+.live-grid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: clamp(184px, 26%, 250px); gap: 14px; overflow-x: auto; padding: 4px 4px 10px; scrollbar-width: thin; }
+.live-grid:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+.live-grid .compact-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .result-card { display: grid; grid-template-columns: minmax(180px, 320px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .thumbnail-frame { position: relative; aspect-ratio: 16 / 9; width: 100%; overflow: hidden; display: grid; place-items: center; border: 0; border-radius: 12px; background: #242424; color: #777; padding: 0; }
 .thumbnail-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .duration-badge { position: absolute; right: 7px; bottom: 7px; z-index: 1; border-radius: 4px; padding: 2px 5px; color: #fff; background: #000c; font-size: 11px; font-weight: 650; }
+.live-badge, .player-toolbar .player-live-edge { background: #bd2525; color: #fff; }
+.player-toolbar .player-live-edge:hover { background: #9d1c1c; }
 .thumbnail-placeholder { font-size: 10px; }
 .result-content { min-width: 0; }
 .result-title { display: -webkit-box; overflow: hidden; margin: 3px 0 9px; font-size: 17px; font-weight: 600; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -87,6 +96,9 @@ h1 { font-size: 24px; margin: 0; line-height: 1.4; }
 .watch-layout { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 24px; }
 .watch-main { min-width: 0; }
 .player-view { padding-top: 10px; }
+.player-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.player-toolbar :is(.player-pip, .player-download) { min-height: 36px; border: 1px solid #666; }
+.player-toolbar .player-pip[aria-pressed="true"] { background: #f1f1f1; color: #161616; }
 .video-shell { border-radius: 12px; overflow: hidden; background: #000; aspect-ratio: 16 / 9; display: grid; place-items: center; }
 .video-shell video { display: block; width: 100%; height: 100%; max-height: 74vh; background: #000; object-fit: contain; }
 .watch-title { font-size: 20px; margin: 16px 0 12px; line-height: 1.45; }
@@ -106,7 +118,6 @@ h1 { font-size: 24px; margin: 0; line-height: 1.4; }
 .player-description { display: -webkit-box; overflow: hidden; margin: 0; color: #ddd; font-size: 13px; line-height: 1.75; white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .player-description[data-expanded="true"] { display: block; }
 .player-description-actions { display: flex; gap: 20px; align-items: center; margin-top: 9px; }
-.player-download { font-size: 11px; }
 .local-privacy { color: #888; font-size: 11px; line-height: 1.6; }
 .watch-sidebar { padding-top: 35px; }
 .sidebar-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 14px; }
@@ -148,6 +159,13 @@ h1 { font-size: 24px; margin: 0; line-height: 1.4; }
 @media (max-width: 430px) { .result-card { grid-template-columns: minmax(0, 1fr); } .result-title { font-size: 16px; } .result-actions { margin-bottom: 8px; } .brand b { font-size: 10px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 .like-count { padding: 8px 4px; color: #ddd; font-size: 12px; white-space: nowrap; }
+.promo-dialog { width: min(820px, calc(100% - 32px)); max-height: 90dvh; }
+.promo-dialog::backdrop { background: #000c; backdrop-filter: blur(5px); }
+.promo-label { color: #8ab4f8; font-size: 12px; font-weight: 650; }
+.promo-dialog h2 { margin-top: 12px; font-size: clamp(20px, 4vw, 28px); }
+.promo-preview { display: block; margin-top: 20px; border-radius: 10px; overflow: hidden; background: #fff; }
+.promo-preview img { display: block; width: 100%; height: auto; }
+.promo-dialog .dialog-actions { flex-wrap: wrap; }
 @media (max-width: 700px) {
   #playlist-nav { display: flex; gap: 6px; }
 }

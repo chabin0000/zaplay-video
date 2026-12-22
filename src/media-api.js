@@ -37,11 +37,11 @@ async function requestJson(path, options = {}) {
   return data;
 }
 
-export function prepareMedia(videoId, { priority = "foreground", signal } = {}) {
+export function prepareMedia(videoId, { priority = "foreground", fallback, signal } = {}) {
   return requestJson(mediaPath("prepare"), {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ videoId, ...(priority === "background" ? { priority } : {}) }),
+    body: JSON.stringify({ videoId, priority, fallback, playbackVersion: 2 }),
     signal,
   });
 }
@@ -52,6 +52,7 @@ export function prepareDownload(videoId, options = {}) {
     body: JSON.stringify({ videoId, download: true }), signal: options.signal,
   }).then((state) => {
     options.onProgress?.(state);
+    if (state.status === "error") throw new MediaApiError(state.error?.code, state.error?.message);
     return state.status === "ready" ? state : waitForMediaReady(state.mediaId, options);
   });
 }
@@ -111,5 +112,6 @@ export async function prepareAndWait(videoId, options) {
   const state = await prepareMedia(videoId, options);
   options?.onProgress?.(state);
   if (state.status === "ready") return state;
+  if (state.status === "error") throw new MediaApiError(state.error?.code || "PREPARE_FAILED", state.error?.message || "영상을 준비하지 못했습니다.");
   return waitForMediaReady(state.mediaId, options);
 }

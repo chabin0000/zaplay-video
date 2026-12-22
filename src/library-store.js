@@ -3,7 +3,7 @@ const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const BUILT_INS = [{ id: "saved", name: "저장한 동영상" }, { id: "later", name: "나중에 볼 동영상" }];
 const text = (value, length) => typeof value === "string" ? value.slice(0, length) : "";
 
-export function normalizeVideo(item) {
+export function normalizeVideo(item, { preserveLiveStatus = true } = {}) {
   if (!VIDEO_ID.test(item?.videoId || "")) return null;
   let thumbnail = "";
   try {
@@ -15,6 +15,7 @@ export function normalizeVideo(item) {
     channelTitle: text(item.channelTitle, 150), thumbnail,
     description: text(item.description, 5000), publishedAt: text(item.publishedAt, 40),
     durationSeconds: Number.isFinite(item.durationSeconds) && item.durationSeconds >= 0 ? item.durationSeconds : null,
+    ...(preserveLiveStatus && ["live", "upcoming"].includes(item.liveStatus) ? { liveStatus: item.liveStatus } : {}),
     viewCount: Number.isFinite(item.viewCount) && item.viewCount >= 0 ? item.viewCount : null,
     likeCount: Number.isSafeInteger(item.likeCount) && item.likeCount >= 0 ? item.likeCount : null,
     youtubeUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
@@ -28,7 +29,8 @@ function normalizeLibrary(value) {
     if (!list || typeof list.id !== "string" || !/^(saved|later|list-[A-Za-z0-9_-]+)$/.test(list.id) || seen.has(list.id)) return [];
     seen.add(list.id);
     const ids = new Set();
-    const items = (Array.isArray(list.items) ? list.items : []).slice(0, 500).map(normalizeVideo).filter((item) => {
+    const items = (Array.isArray(list.items) ? list.items : []).slice(0, 500)
+      .map((item) => normalizeVideo(item, { preserveLiveStatus: false })).filter((item) => {
       if (!item || ids.has(item.videoId)) return false;
       ids.add(item.videoId);
       return true;
@@ -98,7 +100,7 @@ export function createLibraryStore({ storage, key = LIBRARY_KEY, createId = () =
       mutate((next) => { getList(next, id); next.playlists = next.playlists.filter((list) => list.id !== id); });
     },
     setMembership(id, item, enabled) {
-      const normalized = normalizeVideo(item);
+      const normalized = normalizeVideo(item, { preserveLiveStatus: false });
       if (!normalized) throw new Error("올바른 영상이 아닙니다.");
       mutate((next) => {
         const list = getList(next, id);

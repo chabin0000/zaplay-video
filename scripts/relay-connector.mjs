@@ -1,4 +1,4 @@
-import { connectorPath, maxChunk, maxRequests, requestKind, responseHeaders } from "../relay/protocol.mjs";
+import { connectorPath, hlsPath, maxChunk, maxRequests, mediaWindow, requestKind, responseHeaders } from "../relay/protocol.mjs";
 
 export function connectGasRelay({ url, secret, localPort, onStatus }) {
   const destination = new URL(connectorPath, url);
@@ -34,7 +34,7 @@ export function connectGasRelay({ url, secret, localPort, onStatus }) {
       try { message = JSON.parse(data); } catch { return; }
       if (!/^[a-f0-9-]{36}$/.test(message?.id || "")) return;
       if (message.op === "request") void openRequest(message);
-      else if (message.op === "next") void nextChunk(message.id);
+      else if (message.op === "next") void sendChunks(message.id, message.credits);
       else if (message.op === "cancel") cancel(message.id);
     });
     socket.addEventListener("error", (event) => {
@@ -57,7 +57,9 @@ export function connectGasRelay({ url, secret, localPort, onStatus }) {
       }
       const address = new URL(path, origin);
       const kind = requestKind(method, address.pathname);
-      if (address.origin !== origin.origin || !kind || method === "OPTIONS" || (kind === "media" && address.search)) {
+      const validQuery = !address.search || kind === "control" ||
+        (hlsPath.test(address.pathname) && /^\?expires=\d{13}&token=[a-f0-9]{64}$/.test(address.search));
+      if (address.origin !== origin.origin || !kind || method === "OPTIONS" || !validQuery) {
         send({ op: "error", id }); return;
       }
       const headers = {};
@@ -66,14 +68,14 @@ export function connectGasRelay({ url, secret, localPort, onStatus }) {
         if (typeof body !== "string" || body.length > 4096) { send({ op: "error", id }); return; }
         headers["Content-Type"] = "application/json";
       }
-      const task = { abort: new AbortController(), reading: false };
+      const task = { abort: new AbortController(), credits: 0, reading: false };
       active.set(id, task);
       try {
         const response = await fetch(address, { method, headers, body: method === "POST" ? body : undefined,
           redirect: "error", signal: AbortSignal.any([task.abort.signal, AbortSignal.timeout(2 * 3600_000)]) });
         if (task.abort.signal.aborted || socket.readyState !== WebSocket.OPEN) return;
         task.reader = response.body?.getReader();
-        send({ op: "head", id, status: response.status, headers: responseHeaders(response.headers) });
+        send({ op: "head", id, status: response.status, headers: responseHeaders(response.headers), window: kind === "media" ? mediaWindow : 1 });
         if (!task.reader) { active.delete(id); send({ op: "end", id }); }
       } catch {
         if (!task.abort.signal.aborted) send({ op: "error", id });
@@ -81,23 +83,29 @@ export function connectGasRelay({ url, secret, localPort, onStatus }) {
       }
     }
 
-    async function nextChunk(id) {
+    async function sendChunks(id, credits = 1) {
       const task = active.get(id);
-      if (!task?.reader || task.reading) return;
+      if (!task?.reader || !Number.isInteger(credits) || credits < 1 || credits > mediaWindow) return;
+      task.credits = Math.min(mediaWindow, task.credits + credits);
+      if (task.reading) return;
       task.reading = true;
       try {
-        if (!task.bytes?.length) {
-          const { done, value } = await task.reader.read();
-          if (task.abort.signal.aborted) return;
-          if (done) { active.delete(id); send({ op: "end", id }); return; }
-          task.bytes = value;
+        while (task.credits && !task.abort.signal.aborted && socket.readyState === WebSocket.OPEN) {
+          if (!task.bytes?.length) {
+            const { done, value } = await task.reader.read();
+            if (task.abort.signal.aborted || socket.readyState !== WebSocket.OPEN) return;
+            if (done) { active.delete(id); send({ op: "end", id }); return; }
+            if (!value.length) continue;
+            task.bytes = value;
+          }
+          const length = Math.min(task.bytes.length, maxChunk);
+          const packet = Buffer.allocUnsafe(36 + length);
+          packet.write(id, 0, 36, "ascii");
+          packet.set(task.bytes.subarray(0, length), 36);
+          task.bytes = task.bytes.subarray(length);
+          task.credits--;
+          socket.send(packet);
         }
-        const length = Math.min(task.bytes.length, maxChunk);
-        const packet = Buffer.allocUnsafe(36 + length);
-        packet.write(id, 0, 36, "ascii");
-        packet.set(task.bytes.subarray(0, length), 36);
-        task.bytes = task.bytes.subarray(length);
-        if (socket.readyState === WebSocket.OPEN) socket.send(packet);
       } catch {
         if (!task.abort.signal.aborted) send({ op: "error", id });
         cancel(id);

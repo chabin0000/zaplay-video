@@ -35,142 +35,50 @@ const day = 24 * 60 * 60 * 1000;
 const ageInDays = (timestamp, now) => Number.isFinite(timestamp) ? Math.max(0, now - timestamp) / day : Infinity;
 const decay = (timestamp, now, halfLife) => 2 ** (-ageInDays(timestamp, now) / halfLife);
 const channelKey = (item) => (item.channelTitle || "").trim().toLowerCase();
-const sameChannelAs = (a, b) => Boolean(channelKey(a) && channelKey(a) === channelKey(b));
-const affinityTo = (seed, item) => {
-  const category = topic(seed);
-  return similarity(seed, item) * 2.5 + (category && category === topic(item) ? .65 : 0)
-    + (sameChannelAs(seed, item) ? .9 : 0);
-};
-
-function homeInterests(profile, now) {
-  const saved = [...new Map((profile.saved || []).map((item) => [item.videoId, item])).values()];
-  const dismissed = new Set(profile.dismissed || []);
-  return [
-    ...(profile.history || []).slice(0, 40).map((item) => {
-      const completion = item.durationSeconds > 0 ? Math.min(1, item.seconds / item.durationSeconds) : 0;
-      const time = Math.min(1.3, Math.log1p(item.seconds / 30) / 2);
-      return { item, weight: (time + completion) * decay(item.watchedAt, now, 21), reason: "시청 기록 기반" };
-    }),
-    ...saved.slice(0, 30).map((item) => ({ item, weight: 1.5, reason: "저장한 영상과 비슷함" })),
-    ...(profile.searches || []).slice(0, 15).map(({ query, searchedAt, count }) => ({
-      item: { title: query }, weight: (.55 + Math.min(count, 5) * .14) * decay(searchedAt, now, 7),
-      reason: "최근 검색 기반", query,
-    })),
-  ].filter(({ item, weight }) => weight >= .15 && !dismissed.has(item.videoId))
-    .sort((a, b) => b.weight - a.weight);
-}
-
-export function rankHome(candidates, profile = {}, { limit = 24, now = Date.now() } = {}) {
-  const preferences = homeInterests(profile, now);
-  const watched = new Map((profile.history || []).map((item) => [item.videoId, item]));
-  const seen = new Set(profile.dismissed || []);
-  const ranked = candidates.flatMap((raw, index) => {
+export function rankHome(candidates, { limit = 36, now = Date.now(), exclude = [] } = {}) {
+  const seen = new Set(exclude);
+  let ranked = candidates.flatMap((raw) => {
     const item = normalizeVideo(raw);
     if (!item || seen.has(item.videoId)) return [];
     seen.add(item.videoId);
-    const matches = preferences.map((entry) => ({ ...entry, score: affinityTo(entry.item, item) * entry.weight }))
-      .sort((a, b) => b.score - a.score);
-    const best = matches[0];
-    const interest = (best?.score || 0) + (matches[1]?.score || 0) * .25;
-    const hiddenAffinity = Math.max(0, ...(profile.hiddenVideos || []).map((entry) =>
-      similarity(entry, item) * 1.7 + (sameChannelAs(entry, item) ? 1.1 : 0)));
     const popularity = Math.min(1.4, Math.log10(1 + (item.viewCount || 0)) * .18);
-    const freshness = decay(Date.parse(item.publishedAt), now, 45);
-    const replayPenalty = watched.has(item.videoId) ? 2.5 + 4 * decay(watched.get(item.videoId).watchedAt, now, 30) : 0;
-    const discovery = raw.discovery && interest < 1.3 && !replayPenalty && hiddenAffinity < 1;
-    const reason = interest >= 1.3 ? best.reason : freshness > .7 ? "최근 올라온 영상"
-      : discovery ? "새로운 주제" : popularity > 1 ? "조회수 높은 영상" : "";
-    return [{ item: { ...item, reason }, discovery, index,
-      score: interest + popularity + freshness * .7 - hiddenAffinity - replayPenalty }];
+    const freshness = item.liveStatus === "live" ? 1 : decay(Date.parse(item.publishedAt), now, 45);
+    const reason = item.liveStatus === "live" ? "" : freshness > .7 ? "최근 올라온 영상" : popularity > 1 ? "조회수 높은 영상" : "";
+    return [{ item: { ...item, reason }, channel: channelKey(item), score: popularity + freshness * .7, overlap: 0 }];
   });
 
   const picks = [], channels = new Map();
+  const adjusted = ({ channel, score, overlap }) => score - (channels.get(channel) || 0) * 1.8 - overlap * 1.4;
   while (ranked.length && picks.length < limit) {
-    const eligible = ranked.filter(({ item }) => !picks.some((picked) => sameSong(picked, item)));
-    if (!eligible.length) break;
-    const explore = picks.length % 5 === 3 ? eligible.filter((entry) => entry.discovery) : [];
-    const adjusted = ({ item, score }) => score - (channels.get(channelKey(item)) || 0) * 1.8
-      - Math.max(0, ...picks.map((picked) => similarity(picked, item))) * 1.4;
-    const [best] = (explore.length ? explore : eligible).sort((a, b) => adjusted(b) - adjusted(a) || a.index - b.index);
+    const best = ranked.reduce((best, candidate) => adjusted(candidate) > adjusted(best) ? candidate : best);
     picks.push(best.item);
-    if (channelKey(best.item)) channels.set(channelKey(best.item), (channels.get(channelKey(best.item)) || 0) + 1);
-    ranked.splice(ranked.indexOf(best), 1);
+    if (best.channel) channels.set(best.channel, (channels.get(best.channel) || 0) + 1);
+    ranked = ranked.filter((candidate) => candidate !== best && !sameSong(best.item, candidate.item));
+    for (const candidate of ranked) candidate.overlap = Math.max(candidate.overlap, similarity(best.item, candidate.item));
   }
   return picks;
 }
 
-export function createHomeLoader({ search = searchVideos, now = Date.now } = {}) {
-  const cache = new Map();
-  const read = async (query, signal, pageToken = "") => {
-    const key = JSON.stringify([query, pageToken]);
-    const cached = cache.get(key);
-    if (cached && now() - cached.time < 10 * 60 * 1000) return cached.items;
-    const { items } = await search(query, signal, pageToken);
-    signal?.throwIfAborted();
-    cache.delete(key);
-    cache.set(key, { items, time: now() });
-    if (cache.size > 30) cache.delete(cache.keys().next().value);
-    return items;
-  };
-  return async (profile, signal, { rotation = 0, candidates = [], exclude = [], page = 0, limit = 24 } = {}) => {
-    const time = now();
-    const seeds = homeInterests(profile, time);
-    const offset = Math.floor(time / day) + rotation + page;
-    const preferredTopic = seeds[0] && topic(seeds[0].item);
-    const discoveryTopics = topics.filter((entry) => entry !== preferredTopic);
-    const unique = (values) => [...new Set(values.filter(Boolean))];
-    const followUp = seeds.find(({ item }) => item.channelTitle)?.item;
-    const interestQueries = unique([
-      ...seeds.slice(0, 6).map(({ item, query }) => query || relatedQuery(item)),
-      followUp?.channelTitle?.slice(0, 100),
-      ...seeds.slice(0, 6).map(({ item }) => topic(item)?.queries[offset % 4]),
-    ]);
-    const [anchor, ...alternatives] = interestQueries;
-    const start = alternatives.length ? (rotation + page) % alternatives.length : 0;
-    const personalized = [anchor, ...alternatives.slice(start), ...alternatives.slice(0, start)].filter(Boolean).slice(0, 3);
-    const initialRequests = [
-      ...personalized.map((query) => ({ query, discovery: false })),
-      ...[0, 2, 4, 6].slice(0, 4 - personalized.length).map((step) => {
-        const category = discoveryTopics[(offset + step) % discoveryTopics.length];
-        return { query: category.queries[(offset + step) % category.queries.length], discovery: true };
-      }),
-    ].filter(({ query }, index, all) => all.findIndex((entry) => entry.query === query) === index);
-    const discoveryQueries = discoveryTopics[0].queries.flatMap((_, index) =>
-      discoveryTopics.map((entry) => entry.queries[index]));
-    const discoveryAt = (slot) => ({
-      query: discoveryQueries[(Math.floor(time / day) + rotation + slot) % discoveryQueries.length],
-      discovery: true,
-      depth: Math.floor(slot / discoveryQueries.length) % 5,
-    });
-    const slot = (page - 1) * 2;
-    const interestIndex = page - 1;
-    const followInterest = interestQueries.length && interestIndex < interestQueries.length * 5;
-    const requests = page ? [
-      followInterest ? {
-        query: interestQueries[interestIndex % interestQueries.length],
-        discovery: false,
-        depth: Math.floor(interestIndex / interestQueries.length),
-      } : discoveryAt(slot),
-      discoveryAt(slot + 1),
-    ] : initialRequests;
-    const excluded = new Set(exclude);
-    const pool = candidates.filter((item) => !excluded.has(item.videoId));
+const homeQueries = topics[0].queries.flatMap((_, index) => topics.map((entry) => entry.queries[index]));
+
+export function createHomeLoader(search) {
+  return async ({ time, page, exclude }) => {
+    const rotation = Math.floor(time / (60 * 60 * 1000));
+    const firstSlot = page ? 4 + (page - 1) * 2 : 0;
+    const count = page ? 2 : 4;
+    const pool = [];
     let failed = false;
-    // The local search service accepts two concurrent requests.
-    for (let index = 0; index < requests.length; index += 2) {
-      signal?.throwIfAborted();
-      const pages = await Promise.allSettled(requests.slice(index, index + 2).map(async ({ query, discovery, depth }) => {
-        const items = await read(query, signal, depth ? String(depth * 20) : "");
-        return items.filter((item) => !excluded.has(item.videoId)).map((item) => ({ ...item, discovery }));
-      }));
-      signal?.throwIfAborted();
-      for (const page of pages) {
-        if (page.status === "fulfilled") pool.push(...page.value);
-        else failed = true;
+    for (let slot = firstSlot; slot < firstSlot + count; slot++) {
+      const query = homeQueries[(rotation + slot) % homeQueries.length];
+      const start = Math.floor(slot / homeQueries.length) * 20;
+      try {
+        const { items } = await search(query, start);
+        pool.push(...items);
+      } catch {
+        failed = true;
       }
     }
-    const items = rankHome(pool, profile, { now: time, limit });
-    return { items, personalized: seeds.length > 0, failed };
+    return { items: rankHome(pool, { now: time, exclude, limit: page ? 36 : 48 }), failed };
   };
 }
 
@@ -193,6 +101,7 @@ export function rankRelated(current, candidates, limit = 8, profile = {}) {
     const affinity = preferences.reduce((best, { item: seed, weight }) => Math.max(best,
       (similarity(seed, item) * 3 + (topic(seed)?.id && topic(seed)?.id === topic(item)?.id ? 2 : 0) + (seed.channelTitle && seed.channelTitle === item.channelTitle ? 1 : 0)) * weight), 0);
     const sameTopic = currentTopic && currentTopic === topic(item)?.id;
+    const relevantLive = item.liveStatus === "live" && (sameTopic || sameChannel || overlap > 0 || affinity > 1);
     const musicTrack = songIdentity(current);
     const source = raw.source || "context";
     const recent = profile.recent || [];
@@ -201,9 +110,10 @@ export function rankRelated(current, candidates, limit = 8, profile = {}) {
     const reason = affinity > 1 ? "시청·저장 관심사" : sameChannel ? "좋아할 만한 채널 영상" : overlap > 0 ? "비슷한 주제" : sameTopic ? "같은 분야의 다른 영상" : "새로운 발견";
     const score = overlap * 6 + (sameTopic ? 2 : 0) + (sameChannel ? 1 : 0) + Math.min(affinity, 5)
       + (musicTrack && songIdentity(item) ? 4 : 0)
+      + (relevantLive ? 2 : 0)
       + (source === "discovery" ? 1 : 0) - (watched.has(item.videoId) ? 7 : 0) - (exposed.has(item.videoId) ? 1.5 : 0)
       - Math.min(6, channelRepeats * 2) - recentSimilarity * 1.5;
-    return [{ ...item, reason, score, source, affinity, index }];
+    return [{ ...item, reason, score, source, affinity, index, relevantLive }];
   });
   const result = [], channels = new Map(), artistCounts = new Map();
   const artistParents = new Map();
@@ -239,6 +149,7 @@ export function rankRelated(current, candidates, limit = 8, profile = {}) {
   if (limit >= 4) {
     choose(ranked.filter((item) => item.affinity > 1 && !watched.has(item.videoId)));
     choose(ranked.filter((item) => item.source === "discovery" && !watched.has(item.videoId)));
+    if (!result.some((item) => item.liveStatus === "live")) choose(ranked.filter((item) => item.relevantLive && !watched.has(item.videoId)));
   }
   while (result.length < limit && choose(ranked)) {}
   // Sparse results can fill the tail; a rich feed keeps the channel cap.
@@ -253,7 +164,7 @@ export function rankRelated(current, candidates, limit = 8, profile = {}) {
       if (result.length >= limit) break;
     }
   }
-  return result.slice(0, limit).map(({ score, source, affinity, index, ...item }) => item);
+  return result.slice(0, limit).map(({ score, source, affinity, index, relevantLive, ...item }) => item);
 }
 
 export function createRelatedLoader({ search = searchVideos, getProfile = () => ({}), random = Math.random, now = Date.now } = {}) {

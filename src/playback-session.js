@@ -1,5 +1,5 @@
 /** Owns playback order and stale-result guards. One speculative server job per session. */
-export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl = getUrl, loadRelated, loadDetails, initialAutoplay = true, onChange = () => {} }) {
+export function createPlaybackSession({ player, prepare, getUrl, loadRelated, loadDetails, initialAutoplay = true, onChange = () => {} }) {
   let current = null;
   let queue = [];
   let related = [];
@@ -15,6 +15,10 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
   let prefetchState = null;
   let message = "";
   let detailsLoading = false;
+  let activeSource = null;
+  let recovery = false;
+  let liveRecoveryUsed = false;
+  let started = false;
   const history = [];
   const prepared = new Map();
   const attempted = new Set();
@@ -30,6 +34,7 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
 
   const request = (item, background, report) => {
     let entry = prepared.get(item.videoId);
+    if (entry?.ready && entry.expiresAt <= Date.now()) { prepared.delete(item.videoId); entry = null; }
     if (entry) {
       if (report) entry.listeners.add(report);
       if (!background && entry.background && !entry.ready) {
@@ -47,8 +52,9 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
       // Validate playback URL before admitting a ready result to the client cache.
       getUrl(state);
       entry.ready = true;
+      entry.expiresAt = Date.now() + (state.live ? 15_000 : 5 * 60_000);
       return state;
-    }).catch((error) => { prepared.delete(item.videoId); throw error; }).finally(() => {
+    }).catch((error) => { if (prepared.get(item.videoId) === entry) prepared.delete(item.videoId); throw error; }).finally(() => {
       entry.listeners.clear();
       for (const [id, cached] of prepared) {
         if (prepared.size <= 8) break;
@@ -59,10 +65,25 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
     return entry.promise;
   };
 
+  const useSource = (state, resume) => {
+    const streamUrl = getUrl(state);
+    activeSource = { streamUrl, audioUrl: state.audioUrl, hls: state.hls, live: state.live, direct: /^[A-Za-z0-9_-]{11}$/.test(state.mediaId || "") };
+    current = { ...current, liveStatus: state.live ? "live" : undefined };
+    player.updateRemoteReady({ streamUrl, audioUrl: state.audioUrl, resume, hls: state.hls, live: state.live });
+    player.setRepeat?.(repeat);
+  };
+
+  const showFailure = (error) => {
+    message = error?.message || "영상을 재생하지 못했습니다.";
+    player.updatePreparation({ status: "error" });
+    player.showError(message);
+    notify();
+  };
+
   const maybePrefetch = () => {
     // The standby element may now be the selected video's buffer. Preserve it
     // until the foreground player adopts it, even if related metadata arrives first.
-    if (current && !ready) return;
+    if (current && (!ready || !started)) return;
     const next = nextItem();
     if (!current || !ready || !autoplay || repeat || !next) {
       prefetchState = null;
@@ -87,7 +108,7 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
       notify();
     }).then((state) => {
       if (nextItem()?.videoId !== next.videoId || !current || !autoplay || repeat) return;
-      player.warm?.(getUrl(state));
+      if (!state.hls) player.warm?.(getUrl(state));
       prefetchState = { videoId: next.videoId, status: "ready", overallProgress: 100 };
       notify();
     }).catch(() => {
@@ -108,6 +129,10 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
     const signal = relatedController.signal;
     current = item;
     ready = false;
+    activeSource = null;
+    recovery = false;
+    liveRecoveryUsed = false;
+    started = false;
     message = "";
     related = [];
     relatedLoading = true;
@@ -126,15 +151,6 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
     player.openRemote({ videoTitle: item.title, item });
     player.setRepeat?.(repeat);
     notify();
-    if (loadDetails) void Promise.resolve().then(() => loadDetails(item.videoId, { signal })).then((details) => {
-      if (token !== revision) return;
-      // Missing or hidden likes must never be shown as a fabricated zero.
-      current = { ...current, likeCount: Number.isSafeInteger(details?.likeCount) && details.likeCount >= 0 ? details.likeCount : null };
-    }).catch(() => {}).finally(() => {
-      if (token !== revision) return;
-      detailsLoading = false;
-      notify();
-    });
     const context = { visited: [...visited], recent: history.slice(-4).map((frame) => frame.current) };
     relatedPromise = Promise.resolve().then(() => loadRelated(item, candidates, signal, context)).then((items) => {
       if (token !== revision) return;
@@ -153,16 +169,24 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
         if (token === revision) player.updatePreparation(state);
       });
       if (token !== revision) return;
-      player.updateRemoteReady({ streamUrl: getUrl(state), audioUrl: state.audioUrl, downloadUrl: getDownloadUrl(state) });
+      useSource(state);
+      if (Object.hasOwn(state, "likeCount") || !loadDetails) {
+        current = { ...current, likeCount: state.likeCount ?? null };
+        detailsLoading = false;
+      } else {
+        void Promise.resolve().then(() => loadDetails(item.videoId, { signal })).then((details) => {
+          if (token === revision) current = { ...current, likeCount: details?.likeCount ?? null };
+        }).catch(() => {}).finally(() => {
+          if (token === revision) { detailsLoading = false; notify(); }
+        });
+      }
       ready = true;
       notify();
       maybePrefetch();
     } catch (error) {
       if (token !== revision) return;
-      message = error?.message || "영상을 준비하지 못했습니다.";
-      player.updatePreparation({ status: "error", stage: "error" });
-      player.showError(message);
-      notify();
+      detailsLoading = false;
+      showFailure(error);
       return false;
     }
   };
@@ -176,6 +200,46 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
   };
   return {
     snapshot,
+    started(streamUrl) {
+      if (streamUrl !== activeSource?.streamUrl) return;
+      started = true;
+      liveRecoveryUsed = false;
+      maybePrefetch();
+    },
+    async recover({ streamUrl, position, autoplay }) {
+      if (!current || activeSource?.streamUrl !== streamUrl || recovery) return;
+      prepared.delete(current.videoId);
+      const live = activeSource.live;
+      if (!activeSource.direct || (live && liveRecoveryUsed)) {
+        ready = false;
+        showFailure(new Error("이 기기에서 영상 재생을 이어가지 못했습니다. 원본 링크에서 열 수 있습니다."));
+        return;
+      }
+      const token = revision;
+      const signal = relatedController.signal;
+      recovery = true;
+      liveRecoveryUsed = Boolean(live);
+      const fallback = live ? undefined : activeSource.audioUrl || activeSource.hls ? "compatible" : "file";
+      ready = false;
+      started = false;
+      prefetchState = null;
+      player.clearWarm?.();
+      player.updatePreparation({ status: "processing", stage: "recovering" });
+      notify();
+      try {
+        const state = await prepare(current.videoId, { fallback, signal, onProgress: (state) => {
+          if (token === revision) player.updatePreparation(state);
+        } });
+        if (token !== revision) return;
+        useSource(state, { position: live ? 0 : position, autoplay });
+        ready = true;
+        notify();
+      } catch (error) {
+        if (token === revision) showFailure(error);
+      } finally {
+        if (token === revision) recovery = false;
+      }
+    },
     play(item, options) {
       if (item.videoId !== current?.videoId) remember();
       if (!options?.items) { queue = []; playlistName = ""; visited.clear(); }
@@ -197,10 +261,10 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
       return play(frame.current);
     },
     async ended() {
-      if (!current || !autoplay || repeat || !ready) return;
+      if (!current || !autoplay || (repeat && !activeSource?.live) || !ready) return;
       const token = revision;
       if (relatedLoading && !queue.length) await relatedPromise;
-      if (token !== revision || !current || !autoplay || repeat || !ready) return;
+      if (token !== revision || !current || !autoplay || (repeat && !activeSource?.live) || !ready) return;
       return advance();
     },
     setAutoplay(value) { autoplay = Boolean(value); notify(); maybePrefetch(); },
@@ -212,7 +276,7 @@ export function createPlaybackSession({ player, prepare, getUrl, getDownloadUrl 
     removeQueued(videoId) { queue = queue.filter((item) => item.videoId !== videoId); prefetchState = null; notify(); maybePrefetch(); },
     dismiss(videoId) { related = related.filter((item) => item.videoId !== videoId); prefetchState = null; notify(); maybePrefetch(); },
     halt() {
-      if (!ready) ++revision;
+      if (!ready) { ++revision; relatedController?.abort(); }
       autoplay = false; player.pause?.(); player.clearWarm?.(); prefetchState = null;
       message = "재생을 멈췄습니다."; notify();
     },
